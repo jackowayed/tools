@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Startup Offer Outcomes</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    background: #f6f7f9;
+    color: #1a1a1a;
+    margin: 0;
+    padding: 2rem 1rem 4rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.25rem;
+  }
+  h1 { font-size: 1.4rem; margin: 0; }
+  .sub { color: #666; margin: -0.75rem 0 0; font-size: 0.9rem; text-align: center; max-width: 560px; }
+  .card {
+    background: #fff;
+    border-radius: 0.9rem;
+    padding: 1.25rem 1.5rem;
+    width: 100%;
+    max-width: 720px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+  }
+  .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
+  label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.8rem; font-weight: 600; color: #555; }
+  label small { font-weight: 400; color: #888; }
+  input {
+    font: inherit; font-size: 1rem; padding: 0.5rem 0.6rem;
+    border: 1px solid #ccc; border-radius: 0.5rem; width: 100%;
+  }
+  input:focus { outline: 2px solid #2a6fdb; border-color: transparent; }
+  .summary { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.9rem; color: #444; margin-top: 1rem; }
+  .summary b { color: #1a1a1a; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 0.92rem; }
+  th { text-align: right; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #888; padding: 0 0.5rem 0.5rem; border-bottom: 1px solid #e3e3e3; }
+  th:first-child, td:first-child { text-align: left; }
+  td { padding: 0.4rem 0.5rem; text-align: right; border-bottom: 1px solid #f0f0f0; white-space: nowrap; }
+  td.bar-cell { width: 32%; padding-left: 0.75rem; }
+  .bar { height: 0.7rem; border-radius: 0.35rem; background: #2a6fdb; min-width: 2px; }
+  tr.milestone td { background: #f2f7ff; }
+  tr.milestone td:first-child { font-weight: 600; }
+  .annual { font-weight: 600; }
+  .neg { color: #c0392b; }
+  .empty { color: #888; text-align: center; padding: 1.5rem 0; }
+  .note { font-size: 0.78rem; color: #888; margin-top: 0.9rem; }
+  @media (max-width: 520px) {
+    td.bar-cell, th.bar-cell { display: none; }
+    .card { padding: 1rem; }
+  }
+</style>
+</head>
+<body>
+<h1>Startup Offer Outcomes</h1>
+<p class="sub">What is your equity worth per year at different company valuations?</p>
+
+<div class="card">
+  <div class="inputs">
+    <label>Ownership (basis points)
+      <input id="bps" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 25" value="10">
+      <small id="bps-pct">= 0.10% of the company</small>
+    </label>
+    <label>Vesting period (years)
+      <input id="years" type="number" min="0.25" step="any" inputmode="decimal" value="4">
+      <small>Annual = total ÷ years</small>
+    </label>
+    <label>Total exercise price (optional)
+      <input id="strike" type="number" min="0" step="any" inputmode="decimal" placeholder="$ for full grant">
+      <small>Subtracted from the grant value</small>
+    </label>
+  </div>
+  <div class="summary" id="summary"></div>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>Valuation</th>
+        <th>Grant value</th>
+        <th>Net of exercise</th>
+        <th>Per year</th>
+        <th class="bar-cell"></th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="note">Rows span valuations where your annual outcome runs from about $50k to $10M. Bars use a log scale.
+    Highlighted rows are where you cross $100k, $250k, $500k, $1M and $5M per year.
+    Ignores dilution, liquidation preferences and taxes.</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const MIN_ANNUAL = 50e3, MAX_ANNUAL = 10e6;
+const MILESTONES = [100e3, 250e3, 500e3, 1e6, 5e6];
+const STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5];
+
+function money(n) {
+  const sign = n < 0 ? '-' : '';
+  const a = Math.abs(n);
+  const fmt = (v, s) => sign + '$' + (+v.toPrecision(3)).toLocaleString() + s;
+  if (a >= 1e12) return fmt(a / 1e12, 'T');
+  if (a >= 1e9) return fmt(a / 1e9, 'B');
+  if (a >= 1e6) return fmt(a / 1e6, 'M');
+  if (a >= 1e3) return fmt(a / 1e3, 'k');
+  return sign + '$' + Math.round(a).toLocaleString();
+}
+
+function niceValuations(lo, hi) {
+  // Nice round valuations covering [lo, hi], including one step either side.
+  const all = [];
+  for (let e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)) + 1; e++) {
+    for (const s of STEPS) all.push(s * 10 ** e);
+  }
+  const first = Math.max(0, all.findIndex(v => v >= lo * 0.999) - (all.some(v => Math.abs(v - lo) < lo * 1e-3) ? 0 : 1));
+  const lastIdx = all.findIndex(v => v >= hi * 0.999);
+  return all.slice(first, lastIdx + 1);
+}
+
+function readState() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  for (const k of ['bps', 'years', 'strike']) if (p.has(k)) $(k).value = p.get(k);
+}
+
+function writeState() {
+  const p = new URLSearchParams();
+  for (const k of ['bps', 'years', 'strike']) if ($(k).value !== '') p.set(k, $(k).value);
+  history.replaceState(null, '', '#' + p.toString());
+}
+
+function render() {
+  writeState();
+  const bps = parseFloat($('bps').value);
+  const years = parseFloat($('years').value) || 4;
+  const strike = Math.max(0, parseFloat($('strike').value) || 0);
+  const tbody = $('rows');
+  tbody.innerHTML = '';
+
+  if (!(bps > 0)) {
+    $('bps-pct').textContent = '1 bp = 0.01% of the company';
+    $('summary').innerHTML = '';
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">Enter your ownership in basis points.</td></tr>';
+    return;
+  }
+
+  const frac = bps / 10000;
+  $('bps-pct').textContent = `= ${(bps / 100).toLocaleString(undefined, { maximumFractionDigits: 4 })}% of the company`;
+
+  // Valuation needed to hit a given annual outcome.
+  const valFor = annual => (annual * years + strike) / frac;
+  const breakeven = strike / frac;
+  $('summary').innerHTML =
+    (strike ? `<span>Break-even valuation: <b>${money(breakeven)}</b></span>` : '') +
+    MILESTONES.filter(m => m === 100e3 || m === 1e6)
+      .map(m => `<span>${money(m)}/yr at <b>${money(valFor(m))}</b></span>`).join('');
+
+  const vals = niceValuations(valFor(MIN_ANNUAL), valFor(MAX_ANNUAL));
+  const logLo = Math.log10(MIN_ANNUAL), logHi = Math.log10(MAX_ANNUAL);
+  let prevAnnual = -Infinity;
+
+  for (const v of vals) {
+    const gross = v * frac;
+    const net = gross - strike;
+    const annual = net / years;
+    const crossed = MILESTONES.some(m => prevAnnual < m && annual >= m);
+    prevAnnual = annual;
+    const width = annual > 0
+      ? Math.min(100, Math.max(0, (Math.log10(annual) - logLo) / (logHi - logLo) * 100))
+      : 0;
+    const tr = document.createElement('tr');
+    if (crossed) tr.className = 'milestone';
+    tr.innerHTML = `
+      <td>${money(v)}</td>
+      <td>${money(gross)}</td>
+      <td class="${net < 0 ? 'neg' : ''}">${money(net)}</td>
+      <td class="annual ${annual < 0 ? 'neg' : ''}">${money(annual)}</td>
+      <td class="bar-cell"><div class="bar" style="width:${width}%"></div></td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+readState();
+for (const k of ['bps', 'years', 'strike']) $(k).addEventListener('input', render);
+render();
+</script>
+</body>
+</html>
